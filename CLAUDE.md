@@ -66,7 +66,7 @@
 **זרימת onboarding חדשה:**
 1. ברירת מחדל: מסך **Login** (שם משתמש + סיסמה)
 2. אחרי לוגין מוצלח → username → event → nameEvent → slideshow → bachHome
-3. דמו זמין דרך `?demo=1` (מסך welcome עם קוד 123456)
+3. אין דמו ואין תצוגה מקדימה: `?demo=1`, `?preview=events` והמשתמש demo הוסרו (23.12.2026). כל מסך ניהול דורש חשבון (`PUBLIC_SCREENS`)
 
 **מסכי האפליקציה (כולם עם באר עליון צבעוני מקוצר ב-36px):**
 - `login` — שם משתמש + סיסמה. באר כתום עליון, deviceId נשמר ב-localStorage. קורא ל-`MAKE_LOGIN_URL` (כרגע placeholder).

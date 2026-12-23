@@ -118,6 +118,28 @@ const loadGroomAnswers = () => {
 const clearGroomAnswers = () => { try { localStorage.removeItem(GROOM_STORAGE_KEY); } catch (e) {} };
 
 /* ──────────────────────────────────────────────────────────────
+   NEXT PARTY — wipes everything that belongs to one party and keeps the
+   account signed in. The time of the reset is stored per username, here and in
+   the cloud, so an old copy on either side can never bring the old party back.
+   ────────────────────────────────────────────────────────────── */
+const PARTY_KEY_PREFIXES = ["chogegot_checklist_items", "chogegot_budget_", GROOM_STORAGE_KEY];
+const resetMarkKey = (username) => `chogegot_reset_at_${username}`;
+const getResetAt = (username) => {
+  try { return Number(localStorage.getItem(resetMarkKey(username))) || 0; } catch (e) { return 0; }
+};
+const clearPartyData = (username, at) => {
+  try {
+    Object.keys(localStorage)
+      .filter(k => PARTY_KEY_PREFIXES.some(p => k.startsWith(p)))
+      .forEach(k => localStorage.removeItem(k));
+    // Empty lists on purpose: the sample budget is only for a first visit.
+    localStorage.setItem("chogegot_budget_expenses", "[]");
+    localStorage.setItem("chogegot_budget_participants", "[]");
+    if (username) localStorage.setItem(resetMarkKey(username), String(at));
+  } catch (e) {}
+};
+
+/* ──────────────────────────────────────────────────────────────
    PER-FEATURE PERSISTENCE — checklist items, budget expenses,
    budget participants. Each value lives under its own localStorage
    key so a refresh / re-login keeps the user's progress intact.
@@ -183,11 +205,6 @@ const clearAuthSession = () => {
 //   different device already bound: { ok: false, error: "device_locked" }
 const makeLoginRequest = async (username, password) => {
   const deviceId = getOrCreateDeviceId();
-  // Demo bypass — internal showcase credentials, never hit the network.
-  // Username: demo | Password: 123456 → lands directly in preview mode (event switcher).
-  if (username.trim() === "demo" && password.trim() === "123456") {
-    return { ok: true, demo: true, fullName: "לינוי דמו", phone: "", email: "", token: "demo-token", deviceId };
-  }
   const res = await fetch(MAKE_LOGIN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -838,7 +855,7 @@ function BottomNav({ T, current = "home", onBack, onHome, onHelp, canGoBack = tr
    USER MENU — dropdown anchored to the user icon in the home header.
    Shows host name, purchased product, links to buy/switch, and logout.
    ────────────────────────────────────────────────────────────── */
-function UserMenu({ T, hostName, eventId, products = [], onSwitchProduct, onBuyMore, onLogout, onClose }) {
+function UserMenu({ T, hostName, eventId, products = [], onSwitchProduct, onBuyMore, onNewParty, onLogout, onClose }) {
   const currentPal = getEventPalette(eventId);
   const productLabel = currentPal.label;
   const hasMultiple = products.length > 1;
@@ -904,11 +921,58 @@ function UserMenu({ T, hostName, eventId, products = [], onSwitchProduct, onBuyM
 
       <div style={{ height: 1, background: T.line, margin: "4px 8px" }}/>
 
+      {/* Next party — asks for confirmation before anything is deleted */}
+      <button onClick={() => { onClose?.(); onNewParty?.(); }} style={menuItemStyle(T)}>
+        <Icon name="sparkle" size={17} color={T.inkSoft} w={1.6}/>
+        <div style={{ flex: 1, textAlign: "right" }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700 }}>התחלת מסיבה חדשה</div>
+          <div style={{ fontSize: 10.5, fontWeight: 500, color: T.muted, marginTop: 1 }}>איפוס הנתונים למסיבה הבאה</div>
+        </div>
+      </button>
+
+      <div style={{ height: 1, background: T.line, margin: "4px 8px" }}/>
+
       {/* Logout */}
       <button onClick={() => { onClose?.(); onLogout?.(); }} style={menuItemStyle(T, { danger: true })}>
         <Icon name="chevR" size={17} color="#C73E1C" w={1.7}/>
         <div style={{ flex: 1, textAlign: "right", fontSize: 13.5, fontWeight: 800, color: "#C73E1C" }}>התנתקות</div>
       </button>
+    </div>
+  );
+}
+
+// Confirmation shown before the data of the current party is deleted.
+function NewPartyDialog({ eventName, onConfirm, onCancel }) {
+  const cancelRef = React.useRef(null);
+  React.useEffect(() => {
+    cancelRef.current?.focus();
+    const onKey = (e) => { if (e.key === "Escape") onCancel(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const btn = {
+    width: "100%", minHeight: 48, borderRadius: 999, border: "none", cursor: "pointer",
+    fontSize: 15, fontWeight: 800, fontFamily: '"Assistant", system-ui, sans-serif',
+  };
+  return (
+    <div onClick={onCancel} style={{
+      position: "fixed", inset: 0, zIndex: 1200, background: "rgba(20,18,16,0.6)",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 22,
+      fontFamily: '"Assistant", system-ui, sans-serif',
+    }}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="np-title" aria-describedby="np-text"
+        onClick={(e) => e.stopPropagation()} style={{
+          width: "100%", maxWidth: 340, background: "#fff", borderRadius: 24, padding: "24px 22px 20px",
+          color: "#1A1A1A", boxShadow: "0 24px 60px -16px rgba(15,14,13,0.5)", animation: "screenIn 200ms ease-out",
+        }}>
+        <h2 id="np-title" style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: -0.4 }}>מתחילים מסיבה חדשה?</h2>
+        <div id="np-text" style={{ fontSize: 14.5, lineHeight: 1.55, marginTop: 10, fontWeight: 500 }}>
+          כל הנתונים של <b>{eventName || "המסיבה הנוכחית"}</b> יימחקו: הסימונים והמשימות שהוספת בצ'קליסט, ההוצאות, רשימת המשתתפות והתשובות של החתן.
+          <div style={{ marginTop: 8, fontWeight: 700 }}>אי אפשר לשחזר אותם אחר כך. החשבון שלך נשאר פעיל.</div>
+        </div>
+        <button onClick={onConfirm} style={{ ...btn, marginTop: 20, background: "#C73E1C", color: "#fff" }}>למחוק ולהתחיל מחדש</button>
+        <button ref={cancelRef} onClick={onCancel} style={{ ...btn, marginTop: 10, background: "#ECEAE8", color: "#1A1A1A" }}>ביטול</button>
+      </div>
     </div>
   );
 }
@@ -929,112 +993,6 @@ function menuItemStyle(T, { disabled = false, danger = false } = {}) {
 /* ──────────────────────────────────────────────────────────────
    ONBOARDING — Welcome / Username / EventPicker / NameEvent
    ────────────────────────────────────────────────────────────── */
-const VALID_CODE = "123456";
-
-function ScreenWelcome({ T, onNext, pendingUser, pendingLoading }) {
-  const [code, setCode] = React.useState(["", "", "", "", "", ""]);
-  const inputsRef = React.useRef([]);
-  React.useEffect(() => { inputsRef.current[0]?.focus(); }, []);
-
-  const setDigit = (i, v) => {
-    const clean = (v || "").replace(/[^0-9]/g, "");
-    if (!clean) { const next = [...code]; next[i] = ""; setCode(next); return; }
-    if (clean.length > 1) {
-      const next = [...code];
-      for (let k = 0; k < clean.length && i + k < 6; k++) next[i + k] = clean[k];
-      setCode(next);
-      inputsRef.current[Math.min(i + clean.length, 5)]?.focus(); return;
-    }
-    const next = [...code]; next[i] = clean; setCode(next);
-    if (i < 5) inputsRef.current[i + 1]?.focus();
-  };
-  const onKey = (i, e) => {
-    if (e.key === "Backspace") {
-      if (code[i]) { const next = [...code]; next[i] = ""; setCode(next); }
-      else if (i > 0) { inputsRef.current[i - 1]?.focus(); const n = [...code]; n[i-1]=""; setCode(n); }
-      e.preventDefault();
-    } else if (e.key === "ArrowLeft" && i < 5) inputsRef.current[i + 1]?.focus();
-    else if (e.key === "ArrowRight" && i > 0) inputsRef.current[i - 1]?.focus();
-  };
-  const filled = code.every(c => c.length === 1);
-  // If pendingUser exists, compare to her unique code; otherwise fall back to demo code
-  const expectedCode = pendingUser?.code || VALID_CODE;
-  const isValid = code.join("") === expectedCode;
-  const isWrong = filled && !isValid;
-  const greeting = pendingUser?.fullName ? `היי ${pendingUser.fullName.split(" ")[0]}!` : null;
-
-  return (
-    <>
-      <StatusBar T={T}/>
-      <div style={{ position: "absolute", inset: 0, padding: "48px 22px 28px", display: "flex", flexDirection: "column" }}>
-        {/* Wordmark */}
-        <BrandLogo size={34} textSize={22} style={{ paddingTop: 4 }}/>
-
-        {/* Hero */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-          <Eyebrow T={T}>{greeting ? "ברוכה הבאה!" : "ברוכים הבאים!"}</Eyebrow>
-          <h1 style={{ fontSize: 32, fontWeight: 800, lineHeight: 1.15, margin: "12px 0 0", letterSpacing: -0.6 }}>
-            {greeting ? <>{greeting}<br/>הזיני את הקוד</> : <>איזה כיף<br/>שהצטרפתם.ן</>}
-          </h1>
-          <p style={{ fontSize: 15, lineHeight: 1.65, color: T.inkSoft, margin: "16px 0 0", maxWidth: 300, fontWeight: 500 }}>
-            {pendingUser ? <>שלחנו לך במייל קוד 6 ספרות. הזיני אותו כאן כדי להמשיך.</> : <>לפני כל הכיף, הזינו את הקוד שנשלח לכם.ן למייל ממש כאן למטה.</>}
-          </p>
-        </div>
-
-        {/* Code */}
-        <div style={{ marginBottom: 14 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: T.ink }}>הקוד הסודי שלי</span>
-            <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, color: T.muted, fontWeight: 600 }}>
-              <Icon name="lock" size={14} color={T.muted} w={1.5}/> 6 ספרות
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: 8, direction: "ltr" }}>
-            {code.map((ch, i) => {
-              const active = !isWrong && (ch || (i === code.findIndex(c => !c)));
-              return (
-                <input key={i}
-                  ref={el => { inputsRef.current[i] = el; }}
-                  value={ch}
-                  onChange={e => setDigit(i, e.target.value)}
-                  onKeyDown={e => onKey(i, e)}
-                  onFocus={e => e.target.select()}
-                  inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*"
-                  style={{
-                    flex: 1, width: 0, height: 56, borderRadius: 13,
-                    background: isWrong ? "#FDEDE9" : T.surfaceAlt,
-                    boxShadow: isWrong ? `inset 0 0 0 1.5px ${T.accent}` :
-                              active ? `inset 0 0 0 1.5px ${T.accent}` :
-                              `inset 0 0 0 1px ${T.line}`,
-                    border: "none", textAlign: "center",
-                    fontSize: 24, fontWeight: 700, color: T.ink,
-                    outline: "none", padding: 0, direction: "ltr",
-                    fontVariantNumeric: "tabular-nums",
-                  }}/>
-              );
-            })}
-          </div>
-          <div style={{ marginTop: 12, fontSize: 12.5, color: isWrong ? T.accent : T.inkSoft, fontWeight: 500 }}>
-            {isWrong ? "אופס, הקוד לא נכון. נסי שוב." : pendingLoading ? "טוענת את הפרטים שלך..." : pendingUser ? "הקוד נשלח אלייך למייל ששוייך לתשלום." : (
-              <>רמז (לדמו): <span style={{ color: T.accent, fontWeight: 700 }}>123456</span></>
-            )}
-          </div>
-        </div>
-
-        <Btn T={T} onClick={onNext} disabled={!isValid}>
-          {isValid ? "יאללה, נכנסות" : isWrong ? "קוד שגוי" : "ממלאות קוד..."}
-        </Btn>
-        {!pendingUser && (
-          <div style={{ textAlign: "center", marginTop: 14, fontSize: 13, color: T.inkSoft, fontWeight: 500 }}>
-            עוד לא רכשת? <span style={{ color: T.accent, fontWeight: 700, borderBottom: `1.5px solid ${T.accentSoft}` }}>בואי נסדר את זה</span>
-          </div>
-        )}
-      </div>
-      <HomeBar/>
-    </>
-  );
-}
-
 /* ──────────────────────────────────────────────────────────────
    LOGIN — username + password (replaces the SMS/code gate)
    ────────────────────────────────────────────────────────────── */
@@ -2580,9 +2538,9 @@ function MiniBottomNav({ activeIdx = 1, canGoBack = false, accent = PB.orange })
 
 function MockupHome({ T }) {
   const cats = [
-    { t: "צ'קליסט", s: "ארגון המסיבה", badge: "5/30", icon: "list", p: PB.orange },
-    { t: "פלייליסט", s: "מחובר לספוטיפיי", badge: "פעיל", icon: "music", p: PB.pink },
-    { t: "תקציב", s: "מי חייבת כמה", badge: "₪6,650", icon: "wallet", p: PB.orange },
+    { t: "צ'קליסט", s: "ארגון המסיבה", badge: "5/38", icon: "list", p: PB.orange },
+    { t: "פלייליסט", s: "מחובר לספוטיפיי", badge: "3 פלייליסטים", icon: "music", p: PB.pink },
+    { t: "תקציב", s: "מי חייבת כמה", badge: "₪6,652", icon: "wallet", p: PB.orange },
     { t: "משחקים", s: "להקרנה לכולן", badge: "6", icon: "sparkle", p: PB.pink },
   ];
   return (
@@ -2703,14 +2661,14 @@ function MockupChecklist({ T }) {
           <div>
             <div style={{ fontSize: 5.5, fontWeight: 700, color: "rgba(26,26,26,0.78)", letterSpacing: 0.3 }}>משימות לארגון</div>
             <div style={{ fontSize: 14, fontWeight: 800, color: "#1A1A1A", lineHeight: 1, marginTop: 1 }}>
-              5<span style={{ opacity: 0.55, fontSize: 10 }}>/30</span>
+              5<span style={{ opacity: 0.55, fontSize: 10 }}>/38</span>
             </div>
           </div>
           <div style={{ padding: "2px 6px", borderRadius: 999, background: "#1A1A1A", color: "#fff",
-            fontSize: 7, fontWeight: 800 }}>17%</div>
+            fontSize: 7, fontWeight: 800 }}>13%</div>
         </div>
         <div style={{ marginTop: 4, height: 2.5, background: "rgba(0,0,0,0.18)", borderRadius: 999, overflow: "hidden", position: "relative" }}>
-          <div style={{ width: "17%", height: "100%", background: "#1A1A1A", borderRadius: 999 }}/>
+          <div style={{ width: "13%", height: "100%", background: "#1A1A1A", borderRadius: 999 }}/>
         </div>
       </div>
 
@@ -2775,7 +2733,7 @@ function MockupBudget({ T }) {
         <div style={{ marginTop: 4, display: "flex", alignItems: "flex-end", justifyContent: "space-between", position: "relative", gap: 6 }}>
           <div>
             <div style={{ fontSize: 5.5, fontWeight: 700, color: "rgba(255,255,255,0.85)", letterSpacing: 0.3 }}>סך הוצאות</div>
-            <div style={{ fontSize: 14, fontWeight: 800, color: "#fff", lineHeight: 1, marginTop: 1 }}>₪6,650</div>
+            <div style={{ fontSize: 14, fontWeight: 800, color: "#fff", lineHeight: 1, marginTop: 1 }}>₪6,652</div>
           </div>
           <div style={{ textAlign: "left" }}>
             <div style={{ fontSize: 5.5, fontWeight: 700, color: "rgba(255,255,255,0.85)" }}>חסר לאסוף</div>
@@ -3048,7 +3006,7 @@ const BACH_SLIDES = [
   { Mockup: MockupHome,      pop: "pink",   title: "מסך הבית שלך",
     desc: "הכל מתחיל כאן: צירוף החברות וארבעת הכלים לארגון המסיבה." },
   { Mockup: MockupChecklist, pop: "orange", title: "צ'קליסט חכם",
-    desc: "30 משימות מסודרות לפי לוח זמנים — מ-6 חודשים לפני ועד היום הגדול." },
+    desc: "38 משימות מסודרות לפי לוח זמנים — מ-6 חודשים לפני ועד היום הגדול." },
   { Mockup: MockupBudget,    pop: "orange", title: "תקציב דינמי",
     desc: "כל הוצאה מתחלקת אוטומטית. רואים מי שילמה, מי חייבת, וכמה חסר." },
   { Mockup: MockupPlaylist,  pop: "pink",   title: "פלייליסט מספוטיפיי",
@@ -3149,11 +3107,36 @@ function ScreenSlideshow({ T, slides, onDone, eventName }) {
    BACHELORETTE HOME
    ────────────────────────────────────────────────────────────── */
 const HOST_CATS = [
-  { id: "checklist", t: "צ'קליסט", s: "ארגון המסיבה",      s_mp: "ארגון האירוע",  icon: "list",    pop: "pink",   badge: "0/30" },
-  { id: "playlist",  t: "פלייליסט", s: "מחובר לספוטיפיי",   s_mp: "מחובר לספוטיפיי", icon: "music", pop: "orange", badge: "6 שירים" },
-  { id: "budget",    t: "תקציב",   s: "מי חייבת כמה",      s_mp: "מי שילם כמה",   icon: "wallet",  pop: "ink",    badge: "₪6,650" },
-  { id: "games",     t: "משחקים",  s: "להקרנה לכולן",      s_mp: "להקרנה לכולם",  icon: "sparkle", pop: "pink",   badge: "6 משחקים" },
+  { id: "checklist", t: "צ'קליסט", s: "ארגון המסיבה",      s_mp: "ארגון האירוע",  icon: "list",    pop: "pink" },
+  { id: "playlist",  t: "פלייליסט", s: "מחובר לספוטיפיי",   s_mp: "מחובר לספוטיפיי", icon: "music", pop: "orange" },
+  { id: "budget",    t: "תקציב",   s: "מי חייבת כמה",      s_mp: "מי שילם כמה",   icon: "wallet",  pop: "ink" },
+  { id: "games",     t: "משחקים",  s: "להקרנה לכולן",      s_mp: "להקרנה לכולם",  icon: "sparkle", pop: "pink" },
 ];
+
+// Live badge numbers for the home tiles, read from the same storage the tools write to,
+// so they always match what the organiser sees inside each tool.
+const readStored = (key) => {
+  try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { return null; }
+};
+const homeBadges = (eventId) => {
+  const evKey = eventId || "bach";
+  const sfx = evKey === "bach" ? "" : `_${evKey}`;
+  const list = (key, seed) => { const v = readStored(key + sfx); return Array.isArray(v) ? v : seed; };
+  const items = list("chogegot_checklist_items", buildSeedItems(evKey));
+  const expenses = list("chogegot_budget_expenses", seedExpensesFor(evKey));
+  const people = list("chogegot_budget_participants", seedParticipantsFor(evKey));
+  const split = evKey === "bach" || evKey === "date" ||
+    (evKey === "bday" && readStored("chogegot_budget_mode_bday") === "split");
+  const coming = people.filter(p => p.coming).length || 1;
+  const total = expenses.reduce((s, e) =>
+    s + (Number(e.amount) || 0) * (split && e.type === "variable" ? coming : 1), 0);
+  return {
+    checklist: `${items.filter(i => i.done).length}/${items.length}`,
+    playlist: `${VIBEIT_PLAYLISTS.length} פלייליסטים`,
+    budget: `₪${total.toLocaleString("en-US")}`,
+    games: "6 משחקים",
+  };
+};
 
 // Tips that rotate at the bottom of home. Per-event-tone variants below — the home picks
 // a fresh one every 6 seconds.
@@ -3175,10 +3158,11 @@ const MP_TIPS = [
 ];
 const getTips = (tone) => tone === "fs" ? BACH_TIPS : MP_TIPS;
 
-function ScreenBachHome({ T, onNav, user, eventName, eventId, onLogout, purchasedEvents = [] }) {
+function ScreenBachHome({ T, onNav, user, eventName, eventId, onLogout, onNewParty, purchasedEvents = [] }) {
   const pal = getEventPalette(eventId);
   const tone = pal.tone; // "fs" feminine singular | "mp" masculine plural
   const tips = getTips(tone);
+  const badges = homeBadges(eventId);
   const [tipIdx, setTipIdx] = React.useState(() => Math.floor(Math.random() * tips.length));
   const [menuOpen, setMenuOpen] = React.useState(false);
   React.useEffect(() => {
@@ -3234,6 +3218,7 @@ function ScreenBachHome({ T, onNav, user, eventName, eventId, onLogout, purchase
                   products={purchasedEvents.length ? purchasedEvents : [eventId]}
                   onSwitchProduct={() => alert("בקרוב — כשיהיו לך כמה מוצרים נוכל להחליף ביניהם בלחיצה")}
                   onBuyMore={() => onNav("buyMore")}
+                  onNewParty={onNewParty}
                   onLogout={onLogout}
                   onClose={() => setMenuOpen(false)}
                 />
@@ -3307,7 +3292,7 @@ function ScreenBachHome({ T, onNav, user, eventName, eventId, onLogout, purchase
                     <div style={{
                       fontSize: 10.5, fontWeight: 800, color: p.deep, background: p.soft,
                       padding: "4px 9px", borderRadius: 999, letterSpacing: 0.2,
-                    }}>{c.badge}</div>
+                    }}>{badges[c.id]}</div>
                   </div>
                   <div style={{ position: "relative" }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: T.ink, letterSpacing: -0.2 }}>{c.t}</div>
@@ -4531,7 +4516,6 @@ function ScreenBudget({ T, onBack, eventId }) {
             </>
             );
           })()}
-          )}
 
           {tab === "expenses" && (
             <>
@@ -7445,23 +7429,21 @@ function TrueLieGame({ T: parentT, game, onBack }) {
    APP SHELL — routing + per-screen skin
    ────────────────────────────────────────────────────────────── */
 function App() {
-  // Default landing is the login screen now; the demo "welcome" code screen is still
-  // reachable via ?demo=1 for showcasing without paying.
+  // Default landing is the login screen. There is no demo or preview address: every
+  // organiser screen needs a signed-in account (see PUBLIC_SCREENS below).
   const [screen, setScreen] = React.useState("login");
   const [name, setName] = React.useState("");
   const [event, setEvent] = React.useState(null);
   const [eventName, setEventName] = React.useState("");
-  // Preview mode — opened via ?preview=events. Skips auth and shows a floating event switcher.
-  const [previewMode, setPreviewMode] = React.useState(false);
   const [gameId, setGameId] = React.useState("lipread");
   const [groomData, setGroomData] = React.useState(null);
   const [toast, setToast] = React.useState(null);
-  // pendingUser still used by the legacy SMS path; new login flow populates authSession instead.
-  const [pendingUser, setPendingUser] = React.useState(null);
-  const [pendingLoading, setPendingLoading] = React.useState(false);
   const [authSession, setAuthSession] = React.useState(loadAuthSession);
   const [prefillUsername, setPrefillUsername] = React.useState("");
   const [participantCode, setParticipantCode] = React.useState("");
+  const [confirmNewParty, setConfirmNewParty] = React.useState(false);
+  // The intro slides are for a first visit, not for every new party.
+  const [skipIntro, setSkipIntro] = React.useState(false);
 
   // hash + URL detection — runs ONCE on mount before anything else
   React.useEffect(() => {
@@ -7499,24 +7481,6 @@ function App() {
       setScreen("participant");
       try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
       return;
-    }
-
-    // Demo mode — old code/welcome screen for showcasing without payment
-    if (params.get("demo") === "1") {
-      setScreen("welcome");
-      try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
-      return;
-    }
-
-    // Preview mode — shows the home screen with a floating event switcher, no auth needed.
-    // Use this to compare how the home looks across all 4 event-type palettes/tones.
-    if (params.get("preview") === "events") {
-      setPreviewMode(true);
-      setName("לינוי");
-      setEvent("bach");
-      setEventName("הרווקות של מאיה");
-      setScreen("bachHome");
-      return; // keep ?preview=events in the URL so refresh preserves the mode
     }
 
     // ?u=username — prefill the login form (still requires typing the password from email)
@@ -7598,8 +7562,6 @@ function App() {
 
   // Persist to localStorage (always) + Firestore (cross-browser, debounced)
   React.useEffect(() => {
-    // Preview mode is non-persistent — never write its synthetic state over a real user's session.
-    if (previewMode) return;
     // Gating screens (login / welcome / smsVerify) shouldn't be restored on refresh — those
     // are entry doors that need a fresh auth/URL context, not the screen the user was on.
     const persistableScreen = (screen === "welcome" || screen === "smsVerify" || screen === "login") ? null : screen;
@@ -7618,10 +7580,11 @@ function App() {
       fbSaveAppState(username, {
         screen: persistableScreen, name, event, eventName, gameId,
         checklistItems, budgetExpenses, budgetParticipants, groomAnswers,
+        ...(getResetAt(username) ? { resetAt: getResetAt(username) } : {}),
       });
     }, 1500); // debounce 1.5s
     return () => clearTimeout(t);
-  }, [screen, name, event, eventName, gameId, authSession, previewMode]);
+  }, [screen, name, event, eventName, gameId, authSession]);
 
   const nav = (to, params = {}) => {
     if (params.gameId) setGameId(params.gameId);
@@ -7629,10 +7592,26 @@ function App() {
   };
   const reset = async () => {
     setScreen("login"); setName(""); setEvent(null); setEventName("");
-    setAuthSession(null); setPendingUser(null);
+    setAuthSession(null);
     clearAuthSession();
     localStorage.removeItem("chogegot_state");
     try { await fbSignOut(); } catch (e) {}
+  };
+
+  // Next party: wipe this party's data here and in the cloud, stay signed in, name the new one.
+  const startNewParty = () => {
+    const username = authSession?.username;
+    const at = Date.now();
+    clearPartyData(username, at);
+    if (username) fbSaveAppState(username, {
+      checklistItems: null, budgetExpenses: [], budgetParticipants: [], groomAnswers: null,
+      eventName: "", screen: "nameEvent", resetAt: at,
+    });
+    setConfirmNewParty(false);
+    setEventName("");
+    setSkipIntro(true);
+    setScreen("nameEvent");
+    setToast({ msg: "הנתונים נמחקו. אפשר להתחיל מסיבה חדשה", type: "ok" });
   };
 
   // pick skin
@@ -7657,25 +7636,25 @@ function App() {
     };
   }
 
+  // Only the login, the groom's questionnaire and a guest joining a game work without an account.
+  const PUBLIC_SCREENS = new Set(["login", "groomMode", "participant"]);
+  const locked = !authSession?.username && !PUBLIC_SCREENS.has(screen);
+
   let content;
-  if (screen === "login") content = <ScreenLogin T={T} prefillUsername={prefillUsername} onSuccess={async (res) => {
-    // Demo credentials short-circuit the normal flow: enter preview mode, skip auth/onboarding.
-    if (res?.demo) {
-      clearAuthSession();
-      setAuthSession(null);
-      setPreviewMode(true);
-      setName("לינוי");
-      setEvent("bach");
-      setEventName("הרווקות של מאיה");
-      setScreen("bachHome");
-      return;
-    }
+  if (screen === "login" || locked) content = <ScreenLogin T={T} prefillUsername={prefillUsername} onSuccess={async (res) => {
     const fresh = loadAuthSession();
     setAuthSession(fresh);
 
     // Try to pull this user's saved app state from Firestore (cross-browser sync).
     // Falls back silently to the per-payment defaults if there's no cloud doc yet.
-    const cloud = fresh?.username ? await fbLoadAppState(fresh.username) : null;
+    let cloud = fresh?.username ? await fbLoadAppState(fresh.username) : null;
+
+    // Whichever side was reset later wins, so an old party never comes back.
+    if (cloud) {
+      const cloudReset = Number(cloud.resetAt) || 0, localReset = getResetAt(fresh.username);
+      if (cloudReset > localReset) clearPartyData(fresh.username, cloudReset);
+      else if (localReset > cloudReset) cloud = { name: cloud.name, event: cloud.event, screen: "nameEvent" };
+    }
 
     if (cloud?.name) setName(cloud.name);
     else if (res?.fullName) {
@@ -7708,18 +7687,14 @@ function App() {
       setScreen("username");
     }
   }}/>;
-  // Demo mode: welcome screen used to chain into SMS verify, which now requires Firebase
-  // Blaze. We bypass it and send the demo straight to the username step instead.
-  else if (screen === "welcome") content = <ScreenWelcome T={T} onNext={() => setScreen("username")} pendingUser={pendingUser} pendingLoading={pendingLoading}/>;
-  else if (screen === "smsVerify") content = <ScreenSmsVerify T={T} onNext={() => setScreen("username")} onBack={() => setScreen("welcome")} pendingUser={pendingUser}/>;
   else if (screen === "username") content = <ScreenUsername T={T}
     onNext={() => setScreen(event ? "nameEvent" : "event")}
     onBack={() => setScreen("login")} name={name} setName={setName}/>;
   else if (screen === "event") content = <ScreenEventPicker T={T} onNext={() => setScreen("nameEvent")} onBack={() => setScreen("username")} selected={event} setSelected={setEvent}/>;
   else if (screen === "nameEvent") content = <ScreenNameEvent T={T} eventId={event} eventName={eventName} setEventName={setEventName}
-    onNext={() => setScreen(event === "bach" ? "slideshow" : "bachHome")} onBack={() => setScreen("event")}/>;
+    onNext={() => { setScreen(event === "bach" && !skipIntro ? "slideshow" : "bachHome"); setSkipIntro(false); }} onBack={() => setScreen("event")}/>;
   else if (screen === "slideshow") content = <ScreenSlideshow T={T} slides={BACH_SLIDES} eventName={eventName} onDone={() => setScreen("bachHome")}/>;
-  else if (screen === "bachHome") content = <ScreenBachHome T={T} onNav={nav} user={{ name }} eventName={eventName} eventId={event} onLogout={reset}
+  else if (screen === "bachHome") content = <ScreenBachHome T={T} onNav={nav} user={{ name }} eventName={eventName} eventId={event} onLogout={reset} onNewParty={() => setConfirmNewParty(true)}
     purchasedEvents={authSession?.purchasedEvents?.length ? authSession.purchasedEvents : (event ? [event] : [])}/>;
   else if (screen === "qrjoin") content = <ScreenQRJoin T={T} onBack={() => setScreen("bachHome")}/>;
   else if (screen === "checklist") content = <ScreenChecklist T={T} onBack={() => setScreen("bachHome")} eventId={event}/>;
@@ -7752,7 +7727,7 @@ function App() {
   // Which screens should the floating BottomNav appear on?
   // Excluded: onboarding, login, in-game (each game screen owns its full surface).
   const BOTTOM_NAV_SCREENS = new Set(["bachHome", "checklist", "playlist", "budget", "games", "helpCenter", "qrjoin", "buyMore"]);
-  const showBottomNav = BOTTOM_NAV_SCREENS.has(screen);
+  const showBottomNav = !locked && BOTTOM_NAV_SCREENS.has(screen);
   const bottomNavCurrent = screen === "helpCenter" ? "help" : "home";
 
   return (
@@ -7772,6 +7747,7 @@ function App() {
           />
         )}
       </PhoneShell>
+      {confirmNewParty && <NewPartyDialog eventName={eventName} onConfirm={startNewParty} onCancel={() => setConfirmNewParty(false)}/>}
       {/* Toast notification (groom answers loaded, etc.) — sticky toasts get a dismiss button */}
       {toast && (
         <div style={{
@@ -7799,102 +7775,6 @@ function App() {
           )}
         </div>
       )}
-
-      {/* PREVIEW MODE — floating event switcher (?preview=events) */}
-      {previewMode && (() => {
-        const order = ["bach", "bday", "team", "date"];
-        const idx = Math.max(0, order.indexOf(event || "bach"));
-        const curEv = EVENT_OPTS.find(e => e.id === order[idx]) || EVENT_OPTS[0];
-        const curPal = getEventPalette(order[idx]);
-        const switchTo = (eid) => {
-          const ev = EVENT_OPTS.find(e => e.id === eid) || EVENT_OPTS[0];
-          setEvent(eid);
-          setEventName(ev.placeholder);
-          setScreen("bachHome");
-        };
-        const goPrev = () => switchTo(order[(idx - 1 + order.length) % order.length]);
-        const goNext = () => switchTo(order[(idx + 1) % order.length]);
-        return (
-          <div style={{
-            position: "fixed", bottom: showBottomNav ? 96 : 16, left: "50%", transform: "translateX(-50%)",
-            zIndex: 1300,
-            display: "flex", alignItems: "center", gap: 6,
-            padding: "8px 8px",
-            background: "rgba(20,18,16,0.96)", color: "#fff",
-            borderRadius: 999,
-            boxShadow: "0 18px 48px -12px rgba(20,18,16,0.65), 0 4px 12px -4px rgba(20,18,16,0.3)",
-            border: "1px solid rgba(255,255,255,0.08)",
-            fontFamily: '"Assistant", system-ui, sans-serif',
-            direction: "rtl",
-          }}>
-            {/* PREV — chevR in RTL points to "previous" (right side visually) */}
-            <button onClick={goPrev} aria-label="הקודם" style={{
-              width: 36, height: 36, borderRadius: 999,
-              background: "rgba(255,255,255,0.10)",
-              border: "1px solid rgba(255,255,255,0.18)",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: "pointer", color: "#fff",
-            }}>
-              <Icon name="chevR" size={18} color="#fff" w={2}/>
-            </button>
-
-            {/* Current event chip */}
-            <div style={{
-              display: "flex", alignItems: "center", gap: 8,
-              padding: "8px 14px",
-              background: `linear-gradient(120deg, ${curPal.primary.main} 0%, ${curPal.primary.deep} 100%)`,
-              borderRadius: 999, minWidth: 150, justifyContent: "center",
-              boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.18)`,
-            }}>
-              <Icon name={curPal.icon} size={14} color="#fff" w={1.8}/>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#fff", letterSpacing: -0.2 }}>{curEv.t}</div>
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: "rgba(255,255,255,0.7)" }}>{idx + 1}/{order.length}</div>
-            </div>
-
-            {/* NEXT — chevL points "forward" in RTL */}
-            <button onClick={goNext} aria-label="הבא" style={{
-              width: 36, height: 36, borderRadius: 999,
-              background: "rgba(255,255,255,0.10)",
-              border: "1px solid rgba(255,255,255,0.18)",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: "pointer", color: "#fff",
-            }}>
-              <Icon name="chevL" size={18} color="#fff" w={2}/>
-            </button>
-
-            {/* Divider */}
-            <div style={{ width: 1, height: 24, background: "rgba(255,255,255,0.18)", margin: "0 2px" }}/>
-
-            {/* Back-to-home — useful if you navigated into checklist/budget/games */}
-            <button onClick={() => setScreen("bachHome")} aria-label="מסך הבית" title="מסך הבית"
-              style={{
-                width: 36, height: 36, borderRadius: 999,
-                background: "rgba(255,255,255,0.10)",
-                border: "1px solid rgba(255,255,255,0.18)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                cursor: "pointer", color: "#fff",
-              }}>
-              <Icon name="home" size={17} color="#fff" w={1.7}/>
-            </button>
-
-            {/* Exit preview */}
-            <button onClick={() => {
-              setPreviewMode(false);
-              try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
-              setScreen("login");
-            }} aria-label="סגור תצוגה מקדימה" title="סגור"
-              style={{
-                width: 36, height: 36, borderRadius: 999,
-                background: "rgba(255,255,255,0.10)",
-                border: "1px solid rgba(255,255,255,0.18)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                cursor: "pointer", color: "#fff",
-              }}>
-              <Icon name="close" size={16} color="#fff" w={1.8}/>
-            </button>
-          </div>
-        );
-      })()}
 
     </>
   );
